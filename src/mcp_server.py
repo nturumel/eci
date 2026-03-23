@@ -7,12 +7,19 @@ Mount into the FastAPI app:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
 from fastmcp import FastMCP
 from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
-from .database import SessionLocal
-from .models import (
+ROOT_DIR = Path(__file__).resolve().parents[1]
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from src.database import SessionLocal
+from src.models import (
     GLEntry,
     GoodsReceipt,
     GoodsReceiptLine,

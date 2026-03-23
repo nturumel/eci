@@ -45,13 +45,24 @@
       },
       "console": "integratedTerminal"
     }
-    ,{
-      "name": "MCP Server (fastmcp dev)",
+    ,
+    {
+      "name": "MCP Server (fastmcp run, stateless HTTP)",
       "type": "debugpy",
       "request": "launch",
       "python": "${workspaceFolder}/.venv/bin/python",
-      "module": "fastmcp",
-      "args": ["dev", "src/mcp_server.py:mcp"],
+      "program": "${workspaceFolder}/.venv/bin/fastmcp",
+      "args": [
+        "run",
+        "src/mcp_server.py:mcp",
+        "--transport",
+        "streamable-http",
+        "--stateless",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8002"
+      ],
       "cwd": "${workspaceFolder}",
       "justMyCode": true,
       "env": {

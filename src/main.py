@@ -44,11 +44,22 @@ from .seed import seed_data
 
 logger = logging.getLogger("p2p.api")
 
-# Build the MCP ASGI app once so we can compose its lifespan
-_mcp_app = mcp.http_app(transport="streamable-http", stateless_http=True)
-
 # In-memory store for credit-limit flags (populated by background task)
 CREDIT_LIMIT_FLAGS: list[CreditLimitFlag] = []
+
+
+class _MCPDelegate:
+    """ASGI proxy that delegates to a fresh MCP app created each lifespan."""
+
+    def __init__(self) -> None:
+        self._delegate: object | None = None
+
+    async def __call__(self, scope: object, receive: object, send: object) -> None:
+        if self._delegate is not None:
+            await self._delegate(scope, receive, send)  # type: ignore[operator]
+
+
+_mcp_delegate = _MCPDelegate()
 
 
 def _setup_logging() -> None:
@@ -109,9 +120,12 @@ async def lifespan(app: FastAPI):  # noqa: ARG001
     finally:
         db.close()
     monitor_task = asyncio.create_task(_credit_limit_monitor())
-    # Compose MCP app lifespan so its session manager initialises properly
+    # Create a fresh MCP ASGI app each lifespan so its session manager can restart
+    _mcp_app = mcp.http_app(transport="streamable-http", stateless_http=True)
+    _mcp_delegate._delegate = _mcp_app
     async with _mcp_app.lifespan(_mcp_app):
         yield
+    _mcp_delegate._delegate = None
     monitor_task.cancel()
 
 
@@ -475,5 +489,5 @@ def list_credit_limit_flags() -> list[CreditLimitFlag]:
     return CREDIT_LIMIT_FLAGS
 
 
-# Mount MCP server at /mcp — stateless streamable-HTTP transport
-app.mount("/", _mcp_app)
+# Mount MCP server at / — stateless streamable-HTTP transport (delegates to per-lifespan instance)
+app.mount("/", _mcp_delegate)
