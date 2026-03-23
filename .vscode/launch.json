@@ -31,5 +31,19 @@
       },
       "console": "integratedTerminal"
     }
+    ,{
+      "name": "MCP Server (fastmcp dev)",
+      "type": "debugpy",
+      "request": "launch",
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "module": "fastmcp",
+      "args": ["dev", "src/mcp_server.py:mcp"],
+      "cwd": "${workspaceFolder}",
+      "justMyCode": true,
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}"
+      },
+      "console": "integratedTerminal"
+    }
   ]
 }
