@@ -1,0 +1,61 @@
+# Cursor Rules — General Guidance
+
+This file is read by Cursor at the start of each session. Follow it unless the user explicitly overrides it.
+
+## Collaboration
+
+- Follow user instructions precisely. When instructions conflict, prefer the most specific or most recent user message.
+- **When in doubt, ask** — especially before destructive refactors, large structural changes, or anything that could delete data or break integrations.
+- Prefer **small, focused changes** that solve the stated problem; avoid drive-by refactors or scope creep unless asked.
+
+## Code and repo hygiene
+
+- **Match the codebase**: naming, formatting, imports, error-handling style, and abstraction level should feel consistent with surrounding code.
+- **Read before you edit** — open related files and callers so changes stay coherent.
+- Avoid `print()` for production diagnostics where the project uses logging; avoid bare `except` or swallowing errors unless the codebase already does so intentionally.
+- Do not add verbose comments or documentation files the user did not request.
+
+## Quality bar
+
+- Prefer clear names, straightforward control flow, and reusing existing helpers over duplicating logic.
+- For APIs and CLIs, stable contracts (error shapes, status codes, field names) matter; **do not rename** public identifiers or error codes without explicit instruction — that is usually a breaking change.
+- Tests and manual verification: follow what the user or project README asks for; if nothing is specified, run or suggest the project’s usual test/lint commands when relevant.
+
+## Python projects
+
+When the repository is Python:
+
+- Prefer **[uv](https://docs.astral.sh/uv/)** for virtual environments, locking, and installs (`uv sync`, `uv add`, `uv run`).
+- **Separate main vs dev dependencies**: keep runtime packages in `project.dependencies` (or the primary dependency table) and put **pytest**, type checkers, linters, formatters, etc. in a **dev group** (e.g. `[dependency-groups] dev = [...]` or `uv add --dev ...`). Do not mix tooling into the default install unless there is a reason.
+- **Linting and formatting**: use **[Ruff](https://docs.astral.sh/ruff/)** for linting, formatting, and import organization (replace separate Black/isort stacks unless the project already standardizes on something else). Add complementary tools (e.g. **mypy** / **pyright**) when the repo adopts typing strictly.
+- **Initial / bootstrap setup**: when **spinning up or standardizing** a Python codebase, include **Ruff + pytest + dev dependency group** and **`[tool.ruff]`** (and related) config in **`pyproject.toml`** from the start; add **`lint` / `format` / `check`** (or equivalent) to the same scripted workflows as **test**. Optionally align **`.vscode/settings.json`** (`editor.defaultFormatter` for Python → Ruff, format on save, `ruff` extension behavior) so the editor matches CLI.
+- Provide **scripts / one-command workflows** for the main flows: at minimum a clear **test** command (often `uv run pytest` or a task runner target). Prefer wiring this in `pyproject.toml` (task runner, `[tool.uv]`-compatible scripts, or documented `uv run` invocations) so CI and humans run the same entry point.
+- **Testing**: use **pytest** as the test runner. Configure discovery via **`pytest.ini`** or **`pyproject.toml`** `[tool.pytest.ini_options]` (`testpaths`, python_files, etc.) so the layout is unambiguous.
+- **VS Code / Cursor**: keep **pytest discoverable** by the Python extension so the **green “Run Test” / “Debug Test”** gutter works:
+  - Ensure **`.vscode/settings.json`** sets `"python.testing.pytestEnabled": true`, disables conflicting runners (e.g. `"python.testing.unittestEnabled": false` unless needed), points **`python.testing.cwd`** / **`python.testing.pytestArgs`** at the right roots if tests live outside the default layout, and uses the project **interpreter** (e.g. `.venv` from uv).
+  - Add or update **`.vscode/launch.json`** when debugging the app, pytest, or compound workflows requires it.
+- When you change how tests are run or where they live, **update `.vscode` and pytest config together** so discovery does not silently break.
+
+## Project-specific rules
+
+### Layout
+
+- Keep **`src`** and **`ui`** as **separate top-level directories** (do not nest one inside the other). Treat them as distinct roots: application/core code under `src`, Streamlit (or other) client under `ui`.
+
+### Backend ↔ UI sync
+
+- When you change **`src`** (APIs, schemas, routes, error shapes, env assumptions), **update `ui`** so it stays aligned — new or renamed endpoints, request/response fields, and error handling the UI depends on.
+- After substantive **`src`** changes, **verify the Streamlit app** still works end-to-end where applicable, and **look for regressions** (broken calls, stale labels, missing handling for new errors). Fix issues you introduce or surface.
+
+### API middleware and observability
+
+The API should use **middleware layers** for cross-cutting concerns: **structured logging** (consistent JSON or structured fields per request), **request ID** (generate per request, echo on responses), optional **trace ID** for multi-hop workflows, and **client identification** via headers (e.g. `X-Client-ID`, and related IDs the stack defines). When editing the app, **preserve or extend** these layers — do not remove observability or header contracts without explicit instruction.
+
+### Database
+
+Prefer **SQLite** when it fits the workload (single process, modest concurrency, no separate DB server required). Do not default to Postgres or other servers unless the user asks or requirements clearly need them.
+
+### Other conventions
+
+Add more here (stack details, error conventions, etc.) as the repository settles.
+Avoid relative imports
