@@ -23,12 +23,14 @@ def seed_data(db: Session) -> None:
             payment_terms=PaymentTerms.NET30,
             category="materials",
             is_active=True,
+            credit_limit=500.0,
         ),
         Vendor(
             name="BuildRight Inc",
             payment_terms=PaymentTerms.NET60,
             category="equipment",
             is_active=True,
+            credit_limit=2000.0,
         ),
         Vendor(
             name="OldSupplier",

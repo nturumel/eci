@@ -41,6 +41,7 @@ class Vendor(Base):
     payment_terms: Mapped[PaymentTerms] = mapped_column(Enum(PaymentTerms), nullable=False)
     category: Mapped[str] = mapped_column(String, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    credit_limit: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     purchase_orders: Mapped[list[PurchaseOrder]] = relationship(back_populates="vendor")
     invoices: Mapped[list[Invoice]] = relationship(back_populates="vendor")

@@ -1,14 +1,18 @@
+from __future__ import annotations
+
+import asyncio
 import logging
 import time
 import uuid
-from datetime import UTC, datetime
 from collections.abc import Awaitable, Callable
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timezone
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from .database import Base, SessionLocal, engine, get_db
@@ -25,30 +29,94 @@ from .models import (
 )
 from .schemas import (
     ActionResponse,
+    CreditLimitFlag,
     GoodsReceiptCreate,
     HealthResponse,
     InvoiceCreate,
     InvoiceResponse,
     PurchaseOrderCreate,
     PurchaseOrderResponse,
+    VendorExposureResponse,
     VendorResponse,
 )
+from .mcp_server import mcp
 from .seed import seed_data
 
-app = FastAPI(title="Purchase-to-Pay API")
-DBSession = Annotated[Session, Depends(get_db)]
 logger = logging.getLogger("p2p.api")
+
+# Build the MCP ASGI app once so we can compose its lifespan
+_mcp_app = mcp.http_app(transport="streamable-http", stateless_http=True)
+
+# In-memory store for credit-limit flags (populated by background task)
+CREDIT_LIMIT_FLAGS: list[CreditLimitFlag] = []
 
 
 def _setup_logging() -> None:
     if logger.handlers:
         return
-
     handler = logging.StreamHandler()
     handler.setFormatter(logging.Formatter("%(message)s"))
     logger.addHandler(handler)
     logger.setLevel(logging.INFO)
     logger.propagate = False
+
+
+async def _credit_limit_monitor() -> None:
+    """Periodically flag vendors whose open AP exceeds their credit limit."""
+    while True:
+        await asyncio.sleep(30)
+        db = SessionLocal()
+        try:
+            vendors = db.scalars(
+                select(Vendor).where(Vendor.credit_limit.isnot(None))
+            ).all()
+            new_flags: list[CreditLimitFlag] = []
+            for vendor in vendors:
+                row = db.execute(
+                    select(func.sum(Invoice.amount), func.count(Invoice.id))
+                    .where(Invoice.vendor_id == vendor.id)
+                    .where(
+                        Invoice.status.in_(
+                            [InvoiceStatus.PENDING, InvoiceStatus.MATCHED, InvoiceStatus.APPROVED]
+                        )
+                    )
+                ).one()
+                open_ap = row[0] or 0.0
+                if open_ap > vendor.credit_limit:  # type: ignore[operator]
+                    new_flags.append(
+                        CreditLimitFlag(
+                            vendor_id=vendor.id,
+                            vendor_name=vendor.name,
+                            credit_limit=vendor.credit_limit,  # type: ignore[arg-type]
+                            open_ap_total=open_ap,
+                            excess=open_ap - vendor.credit_limit,  # type: ignore[operator]
+                            flagged_at=datetime.now(timezone.utc),
+                        )
+                    )
+            CREDIT_LIMIT_FLAGS.clear()
+            CREDIT_LIMIT_FLAGS.extend(new_flags)
+        finally:
+            db.close()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):  # noqa: ARG001
+    _setup_logging()
+    Base.metadata.create_all(bind=engine)
+    db = SessionLocal()
+    try:
+        seed_data(db)
+    finally:
+        db.close()
+    monitor_task = asyncio.create_task(_credit_limit_monitor())
+    # Compose MCP app lifespan so its session manager initialises properly
+    async with _mcp_app.lifespan(_mcp_app):
+        yield
+    monitor_task.cancel()
+
+
+app = FastAPI(title="Purchase-to-Pay API", lifespan=lifespan)
+DBSession = Annotated[Session, Depends(get_db)]
 
 app.add_middleware(
     CORSMiddleware,
@@ -92,17 +160,6 @@ async def observability_middleware(
         if response is not None:
             response.headers["X-Request-ID"] = request_id
             response.headers["X-Client-ID"] = client_id
-
-
-@app.on_event("startup")
-def on_startup() -> None:
-    _setup_logging()
-    Base.metadata.create_all(bind=engine)
-    db = SessionLocal()
-    try:
-        seed_data(db)
-    finally:
-        db.close()
 
 
 @app.get("/health", response_model=HealthResponse)
@@ -387,3 +444,36 @@ def approve_invoice(id: str, db: DBSession) -> ActionResponse:
         id=id,
         status="APPROVED",
     )
+
+
+@app.get("/vendors/{id}/exposure", response_model=VendorExposureResponse)
+def get_vendor_exposure(id: str, db: DBSession) -> VendorExposureResponse:
+    vendor = db.get(Vendor, id)
+    if vendor is None:
+        raise HTTPException(status_code=404, detail="Vendor not found")
+
+    row = db.execute(
+        select(func.sum(Invoice.amount), func.count(Invoice.id))
+        .where(Invoice.vendor_id == id)
+        .where(
+            Invoice.status.in_(
+                [InvoiceStatus.PENDING, InvoiceStatus.MATCHED, InvoiceStatus.APPROVED]
+            )
+        )
+    ).one()
+
+    return VendorExposureResponse(
+        vendor_id=vendor.id,
+        vendor_name=vendor.name,
+        open_ap_total=row[0] or 0.0,
+        invoice_count=row[1],
+    )
+
+
+@app.get("/admin/credit-limit-flags", response_model=list[CreditLimitFlag])
+def list_credit_limit_flags() -> list[CreditLimitFlag]:
+    return CREDIT_LIMIT_FLAGS
+
+
+# Mount MCP server at /mcp — stateless streamable-HTTP transport
+app.mount("/", _mcp_app)
