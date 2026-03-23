@@ -93,5 +93,21 @@ class GLEntryResponse(BaseModel):
     posted_at: datetime
 
 
+class VendorExposureResponse(BaseModel):
+    vendor_id: str
+    vendor_name: str
+    open_ap_total: float
+    invoice_count: int
+
+
+class CreditLimitFlag(BaseModel):
+    vendor_id: str
+    vendor_name: str
+    credit_limit: float
+    open_ap_total: float
+    excess: float
+    flagged_at: datetime
+
+
 class HealthResponse(BaseModel):
     status: str
