@@ -30,6 +30,20 @@
         "PYTHONPATH": "${workspaceFolder}"
       },
       "console": "integratedTerminal"
+    },
+    {
+      "name": "Streamlit: Endpoint Playground",
+      "type": "debugpy",
+      "request": "launch",
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "module": "streamlit",
+      "args": ["run", "ui/app.py", "--server.port", "8501"],
+      "cwd": "${workspaceFolder}",
+      "justMyCode": true,
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}"
+      },
+      "console": "integratedTerminal"
     }
   ]
 }

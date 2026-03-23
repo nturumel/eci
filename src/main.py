@@ -1,7 +1,13 @@
+import logging
+import time
+import uuid
+from datetime import UTC, datetime
+from collections.abc import Awaitable, Callable
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
@@ -31,6 +37,18 @@ from .seed import seed_data
 
 app = FastAPI(title="Purchase-to-Pay API")
 DBSession = Annotated[Session, Depends(get_db)]
+logger = logging.getLogger("p2p.api")
+
+
+def _setup_logging() -> None:
+    if logger.handlers:
+        return
+
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
 
 app.add_middleware(
     CORSMiddleware,
@@ -41,8 +59,44 @@ app.add_middleware(
 )
 
 
+@app.middleware("http")
+async def observability_middleware(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+    client_id = request.headers.get("X-Client-ID", "unknown")
+    start = time.perf_counter()
+    response: Response | None = None
+    status_code = 500
+
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        return response
+    finally:
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        timestamp = datetime.now(UTC).isoformat()
+        logger.info(
+            (
+                '{"timestamp":"%s","event":"http_request","request_id":"%s",'
+                '"client_id":"%s","method":"%s","path":"%s","status_code":%d,"latency_ms":%.2f}'
+            ),
+            timestamp,
+            request_id,
+            client_id,
+            request.method,
+            request.url.path,
+            status_code,
+            elapsed_ms,
+        )
+        if response is not None:
+            response.headers["X-Request-ID"] = request_id
+            response.headers["X-Client-ID"] = client_id
+
+
 @app.on_event("startup")
 def on_startup() -> None:
+    _setup_logging()
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:

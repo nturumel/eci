@@ -8,6 +8,7 @@ dependencies = [
     "fastapi",
     "pydantic",
     "sqlalchemy",
+    "streamlit",
     "uvicorn",
 ]
 
